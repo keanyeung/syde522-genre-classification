@@ -1,0 +1,60 @@
+# SYDE 522: Music Genre Classification
+
+Comparing a perceptron, linear SVM, RBF SVM and kNN on Spotify audio features
+(Kaggle Spotify Tracks dataset) for 5 genres: classical, hip-hop, metal, rock, alt-rock.
+
+## Setup
+
+```bash
+pip install -r requirements.txt
+```
+
+1. Download `dataset.csv` from https://www.kaggle.com/datasets/maharshipandya/-spotify-tracks-dataset
+2. Put it at `data/raw/dataset.csv` (do not edit it).
+3. Run the cleaning script from the repo root:
+
+```bash
+python -m scripts.clean_data
+```
+
+This writes `data/processed/tracks_clean.csv`, `results/genre_counts.csv` and
+`results/cleaning_log.csv` (rows removed at each step, for the paper).
+
+## Rules so our results are comparable
+
+- **Always load data with `load_clean()`** and never re-clean inside an experiment.
+- **Always use `cross_validate()` for sweeps.** It uses seeds 0-4 x 5 folds,
+  grouped by artist, and never touches the test set.
+- **Only Exp 1 calls `final_test()`**, once settings are chosen.
+- **Use `plot_style`** for every figure (same model colours, IEEE-sized fonts).
+- Genres, seeds and feature sets live in `src/config.py`. Change them there only.
+
+## Layout
+
+```
+data/raw/            Kaggle CSV (unchanged)
+data/processed/      cleaned CSV (generated)
+src/config.py        genres, seeds, features
+src/data.py          cleaning, preprocessing, artist-grouped splits
+src/evaluate.py      cross_validate(), final_test(), summarize()
+src/plot_style.py    shared figure style
+scripts/clean_data.py
+experiments/         one script per experiment (see example_sweep.py)
+results/             CSVs of raw per-seed/per-fold scores
+figures/             PDFs/PNGs for the paper
+```
+
+## Who does what
+
+| Experiment | Owner | Branch |
+|---|---|---|
+| Data cleaning, splits, plot style | Kean | `main` |
+| Exp 1: algorithm comparison (test set) | Kean | `exp1-comparison` |
+| Exp 2: perceptron sweep | Kean | `exp2-perceptron` |
+| Exp 3: linear SVM sweep | Jarryd | `exp3-linear-svm` |
+| Exp 4: RBF SVM sweep | Jarryd | `exp4-rbf-svm` |
+| kNN sweep | Kean | `exp-knn` |
+| Exp 5: feature ablation | Kean | `exp5-features` |
+
+Work on your own branch and only add new files under `experiments/`, `results/`
+and `figures/`. Changes to `src/` go through `main` so we both pick them up.
