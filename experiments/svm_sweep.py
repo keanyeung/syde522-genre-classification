@@ -12,6 +12,8 @@ import matplotlib
 matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
+from matplotlib.patches import Rectangle
+from matplotlib.ticker import PercentFormatter
 import numpy as np
 import pandas as pd
 from sklearn.metrics import ConfusionMatrixDisplay, classification_report, confusion_matrix
@@ -78,32 +80,47 @@ def sweep(df, kernel):
     return cv, summary, best
 
 
-def plot_sweep(summary, kernel, figure_path, title):
-    model_name = MODEL_NAMES[kernel]
-    fig, ax = plot_style.new_figure(height=2.7)
+def plot_sweep(cv, summary, kernel, figure_path, title):
+    fig, ax = plot_style.new_figure(height=2.4)
+    color = plot_style.MODEL_COLORS[MODEL_NAMES[kernel]]
     if kernel == "linear":
-        color = plot_style.MODEL_COLORS[model_name]
-        plot_style.errorbar_curve(ax, summary, "train_f1", "Training", color,
-                                 plot_style.TRAIN_STYLE)
-        plot_style.errorbar_curve(ax, summary, "val_f1", "Validation", color,
-                                 plot_style.VAL_STYLE)
-        ax.set(xscale="log", ylabel="Macro-F1")
-        ax.legend()
+        # Average within each seed before showing variability between seeds.
+        means_by_seed = cv.groupby(["seed", "C"], as_index=False)[
+            ["train_f1", "val_f1"]
+        ].mean()
+        spread = summarize(means_by_seed, by="C").reindex(C_VALUES)
+        for score, label, line_color, style in [
+            ("train_f1", "Training", "#46627a", plot_style.TRAIN_STYLE),
+            ("val_f1", "Validation", color, plot_style.VAL_STYLE),
+        ]:
+            mean, sd = spread[(score, "mean")], spread[(score, "std")]
+            ax.plot(C_VALUES, mean, label=label, color=line_color, **style)
+            ax.fill_between(C_VALUES, (mean - sd).clip(0, 1), (mean + sd).clip(0, 1),
+                            color=line_color, alpha=0.16, linewidth=0)
+        ax.set(xscale="log", xlabel=r"Regularization parameter $C$", ylabel="Macro-F1")
+        ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.24), ncols=2,
+                  frameon=False, title="Shading shows ±1 SD across seeds")
     else:
-        scores = summary[("val_f1", "mean")].unstack("C").reindex(
-            index=GAMMA_VALUES, columns=C_VALUES
+        scores = summary[("val_f1", "mean")].unstack("gamma").reindex(
+            index=C_VALUES, columns=GAMMA_VALUES
         )
-        image = ax.imshow(scores, aspect="auto", cmap="Greens", vmin=0, vmax=1)
+        values = scores.to_numpy()
+        heatmap = ax.imshow(values, aspect="auto", origin="lower", cmap="viridis",
+                            vmin=0, vmax=1, interpolation="nearest")
         ax.grid(False)
-        ax.set_xticks(range(len(C_VALUES)), labels=C_VALUES)
-        ax.set_yticks(range(len(GAMMA_VALUES)), labels=GAMMA_VALUES)
-        ax.set_ylabel("Gamma")
-        for (row, col), score in np.ndenumerate(scores.to_numpy()):
-            ax.text(col, row, f"{score:.3f}", ha="center", va="center",
-                    color="white" if score > 0.65 else "black")
-        fig.colorbar(image, ax=ax, label="Mean validation macro-F1")
+        ax.set_xticks(range(len(GAMMA_VALUES)), labels=GAMMA_VALUES)
+        ax.set_yticks(range(len(C_VALUES)), labels=C_VALUES)
+        ax.set(xlabel=r"Kernel parameter $\gamma$", ylabel=r"Regularization parameter $C$")
+        ax.axvline(len(GAMMA_VALUES) - 1.5, color="white", linewidth=1)
+        for (row, col), score in np.ndenumerate(values):
+            ax.text(col, row, f"{score:.3f}", ha="center", va="center", fontsize=7,
+                    color="white" if score < 0.46 else "black")
+        row, col = np.unravel_index(values.argmax(), values.shape)
+        ax.add_patch(Rectangle((col - 0.48, row - 0.48), 0.96, 0.96, fill=False,
+                               edgecolor="white", linewidth=1.35))
+        fig.colorbar(heatmap, ax=ax, label="Mean validation macro-F1", pad=0.04)
 
-    ax.set(xlabel="Regularization parameter C", title=f"{title} tuning")
+    ax.set_title(f"{title} model selection")
     plot_style.save(fig, f"{figure_path}/parameter_sweep")
     plt.close(fig)
 
@@ -131,7 +148,39 @@ def evaluate_selected(df, kernel, best):
     return pd.concat(scores, ignore_index=True), pd.concat(predictions, ignore_index=True)
 
 
-def save_test_reports(predictions, output, figure_path, kernel, title):
+def draw_confusion(ax, matrix, title):
+    support = matrix.sum(axis=1, keepdims=True)
+    rates = np.divide(matrix, support, out=np.zeros_like(matrix, dtype=float),
+                      where=support > 0)
+    display = ConfusionMatrixDisplay(rates, display_labels=config.GENRES)
+    display.plot(ax=ax, cmap="Blues", values_format=".1%", colorbar=False,
+                 xticks_rotation=35, im_kw={"vmin": 0, "vmax": 1})
+    ax.grid(False)
+    ax.set(xlabel="Predicted genre", ylabel="Actual genre", title=title)
+    rock = config.GENRES.index("rock")
+    alt_rock = config.GENRES.index("alt-rock")
+    for row, col in [(rock, alt_rock), (alt_rock, rock)]:
+        ax.add_patch(Rectangle((col - 0.47, row - 0.47), 0.94, 0.94, fill=False,
+                               edgecolor=plot_style.MODEL_COLORS["Linear SVM"], linewidth=1))
+    return display.im_
+
+
+def plot_confusion_comparison(matrices, run_name, synthetic):
+    plot_style.apply()
+    fig, axes = plt.subplots(1, 2, figsize=(plot_style.FULL_WIDTH, 3.1),
+                             sharey=True, layout="constrained")
+    for ax, (kernel, matrix) in zip(axes, matrices.items()):
+        image = draw_confusion(ax, matrix, MODEL_NAMES[kernel])
+    axes[1].set_ylabel("")
+    fig.suptitle("Synthetic fixture\nHeld-out test confusion" if synthetic
+                 else "Held-out test confusion")
+    fig.colorbar(image, ax=axes, label="Share of actual genre",
+                 format=PercentFormatter(xmax=1, decimals=0), pad=0.03)
+    plot_style.save(fig, f"{run_name}/confusion_comparison")
+    plt.close(fig)
+
+
+def save_test_reports(predictions, output, figure_path, title):
     genres = config.GENRES
     reports, pair_rows = [], []
     pooled_matrix = None
@@ -163,20 +212,13 @@ def save_test_reports(predictions, output, figure_path, kernel, title):
     pairs = pd.DataFrame(pair_rows)
     pairs.to_csv(output / "rock_alt_rock.csv", index=False)
 
-    support = pooled_matrix.sum(axis=1, keepdims=True)
-    rates = np.divide(pooled_matrix, support, out=np.zeros_like(pooled_matrix, dtype=float),
-                      where=support > 0)
-    fig, ax = plot_style.new_figure(height=3)
-    cmap = "Oranges" if kernel == "linear" else "Greens"
-    display = ConfusionMatrixDisplay(rates, display_labels=genres)
-    display.plot(ax=ax, cmap=cmap, values_format=".0%", colorbar=False, xticks_rotation=35,
-                 im_kw={"vmin": 0, "vmax": 1})
-    ax.grid(False)
-    ax.set(xlabel="Predicted genre", ylabel="Actual genre", title=f"{title} held-out test")
+    fig, ax = plot_style.new_figure(height=2.8)
+    image = draw_confusion(ax, pooled_matrix, f"{title} held-out test")
+    fig.colorbar(image, ax=ax, label="Share of actual genre",
+                 format=PercentFormatter(xmax=1, decimals=0), pad=0.03)
     plot_style.save(fig, f"{figure_path}/confusion_matrix")
     plt.close(fig)
-    return pairs.loc[pairs["seed"] == "pooled"]
-
+    return pairs.loc[pairs["seed"] == "pooled"], pooled_matrix
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -216,7 +258,7 @@ def main():
         print(f"Running cross-validation for {MODEL_NAMES[kernel]} ({run_name})", flush=True)
         sweeps[kernel] = sweep(df, kernel)
 
-    comparisons = []
+    comparisons, matrices = [], {}
     for kernel, (cv, summary, best) in sweeps.items():
         figure_path = Path(run_name) / EXPERIMENTS[kernel]
         output = config.RESULTS_DIR / figure_path
@@ -229,12 +271,12 @@ def main():
         flat_summary = summary.copy()
         flat_summary.columns = [f"{score}_{stat}" for score, stat in summary.columns]
         flat_summary.to_csv(output / "cv_summary.csv")
-        plot_sweep(summary, kernel, figure_path, title)
+        plot_sweep(cv, summary, kernel, figure_path, title)
 
         test, predictions = evaluate_selected(df, kernel, best)
         test.to_csv(output / "test_by_seed.csv", index=False)
         predictions.to_csv(output / "test_predictions.csv", index=False)
-        rock_pair = save_test_reports(predictions, output, figure_path, kernel, title)
+        rock_pair, matrices[kernel] = save_test_reports(predictions, output, figure_path, title)
         metrics = {"kernel": kernel, "synthetic": args.synthetic}
         for score in ["test_acc", "test_f1"]:
             metrics[f"{score}_mean"] = test[score].mean()
@@ -249,6 +291,7 @@ def main():
 
     if args.kernel == "both":
         pd.DataFrame(comparisons).to_csv(results_dir / "comparison.csv", index=False)
+        plot_confusion_comparison(matrices, run_name, args.synthetic)
 
 
 if __name__ == "__main__":

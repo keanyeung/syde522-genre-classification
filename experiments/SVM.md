@@ -8,7 +8,7 @@ python3.13 -m venv .venv
 .venv/bin/python -m experiments.svm_sweep --kernel both
 ```
 
-Both experiments read Kean's `data/processed/tracks_clean.csv` by default. Use the same cleaned file and row order as the other experiments. An alternate copy can be passed with `--csv PATH`. The runner checks for the expected columns, exactly the configured genres, unique track IDs, artist groups, finite features, and binary encodings before fitting. The genres are classical, hip-hop, metal, rock, and alt-rock.
+Both experiments read Kean's tracked `data/processed/tracks_clean.csv` by default. Use the same cleaned file and row order as the other experiments. An alternate copy can be passed with `--csv PATH`. The runner checks for the expected columns, exactly the configured genres, unique track IDs, artist groups, finite features, and binary encodings before fitting. The genres are classical, hip-hop, metal, rock, and alt-rock.
 
 To run one experiment, use `--kernel linear` for Experiment 3 or `--kernel rbf` for Experiment 4. For a synthetic CSV that follows the same schema, pass `--csv PATH --synthetic`. Synthetic results go to `results/svm_synthetic/` and `figures/svm_synthetic/`. This keeps fixture output apart from the project measurements.
 
@@ -25,7 +25,7 @@ Both experiments use Scikit-learn's `SVC`, so the kernel is the main change. The
 - **Experiment 3** tests `C` values of 0.01, 0.1, 1, 10, and 100 with the linear kernel.
 - **Experiment 4** tests those same `C` values for each `gamma` in 0.001, 0.01, 0.1, 1, and `scale`. Scikit-learn computes `scale` from the transformed features supplied to that fit.
 
-Each seed selects its setting by mean macro-F1 over its five validation folds. Macro-F1 gives each genre equal weight. Ties use the first grid entry, starting with smaller `C` and following the gamma order above. Selection stays inside each seed because tracks held out for one seed can appear in development for another. After selection, the shared evaluation helper refits the winner on that seed's full development set and scores its corresponding test set. The CV comparison plots summarize all 25 folds per setting for descriptive comparison. The linear error bars show the standard deviation across those folds.
+Each seed selects its setting by mean macro-F1 over its five validation folds. Macro-F1 gives each genre equal weight. Ties use the first grid entry, starting with smaller `C` and following the gamma order above. Selection stays inside each seed because tracks held out for one seed can appear in development for another. After selection, the shared evaluation helper refits the winner on that seed's full development set and scores its corresponding test set. The CV comparison plots summarize all 25 folds per setting for descriptive comparison. For the linear plot, the shading shows ±1 standard deviation across the five seed means. It describes variability, with one mean from five folds per seed.
 
 ## Reading the outputs
 
@@ -42,3 +42,17 @@ Each experiment writes a directory under `results/svm/` and saves PDF and PNG pl
 | `parameter_sweep.pdf` | Training and validation macro-F1 vs. `C` for linear SVM, and validation macro-F1 by `C` and `gamma` for RBF SVM |
 
 Running both writes `results/svm/comparison.csv` with the test metrics and pooled pair rates side by side. To assess whether RBF separates the similar genres better, compare rock → alt-rock and alt-rock → rock individually on the matching seeds. Each rate is the number of those mistakes divided by the number of test tracks whose true label is the source genre. Read the two rates with each genre's recall and the full matrix, since a decrease in one pairwise error can come from predicting a third genre more often. Pooled counts represent test predictions across the five trials, where a track can appear more than once.
+
+## Figures for the report
+
+The figures follow the model-selection curves in Lecture 3 and Assignment 1, the RBF parameter map in Lecture 6, and the annotated blue confusion matrix in Assignment 3. They use the group's IEEE figure widths. Running both experiments produces all three report PDFs. The same files are also saved as PNG previews.
+
+```sh
+open figures/svm/exp3_linear/parameter_sweep.pdf \
+     figures/svm/exp4_rbf/parameter_sweep.pdf \
+     figures/svm/confusion_comparison.pdf
+```
+
+1. **Linear SVM model selection.** Mean training and validation macro-F1 vs. `C` on a log axis. Bands show ±1 standard deviation across seed means.
+2. **RBF SVM model selection.** Each cell shows the mean validation macro-F1 for one evaluated setting. The outline marks the highest overall mean for the sweep. Each seed still selects its own settings using its development folds.
+3. **Held-out confusion comparison.** Use this full-width figure to compare the kernels. Rows are actual genres and columns are predicted genres. Each row shows percentages of that actual genre, and orange outlines mark rock → alt-rock and alt-rock → rock.
