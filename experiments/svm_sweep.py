@@ -5,6 +5,7 @@ import json
 import platform
 from hashlib import file_digest
 from importlib.metadata import version
+from itertools import product
 from pathlib import Path
 
 import matplotlib
@@ -26,6 +27,9 @@ from src.evaluate import cross_validate, final_test, summarize
 
 C_VALUES = [0.01, 0.1, 1, 10, 100]
 GAMMA_VALUES = [0.001, 0.01, 0.1, 1, "scale"]
+WIDE_LINEAR_C = [0.001, 0.003, 0.01, 0.03, 0.1, 0.3, 1, 3, 10, 30, 100, 300]
+WIDE_RBF_C = [0.001, 0.01, 0.1, 1, 3, 10, 30, 100, 1000]
+WIDE_RBF_GAMMA = [0.0001, 0.001, 0.01, 0.03, 0.06, 0.1, 0.15, 0.3, 1, 10, "scale"]
 EXPERIMENTS = {"linear": "exp3_linear", "rbf": "exp4_rbf"}
 MODEL_NAMES = {"linear": "Linear SVM", "rbf": "RBF SVM"}
 
@@ -58,12 +62,15 @@ def validate_clean_data(df):
         raise ValueError("Binary features must be encoded as 0 or 1.")
 
 
-def sweep(df, kernel):
-    """Run the shared CV loop, then pick one setting within each outer split."""
-    grid = {"C": C_VALUES}
-    if kernel == "rbf":
-        grid["gamma"] = GAMMA_VALUES
+def parameter_grid(kernel, wide):
+    if kernel == "linear":
+        return {"C": WIDE_LINEAR_C if wide else C_VALUES}
+    return {"C": WIDE_RBF_C if wide else C_VALUES,
+            "gamma": WIDE_RBF_GAMMA if wide else GAMMA_VALUES}
 
+
+def sweep(df, kernel, grid):
+    """Run the shared CV loop, then pick one setting within each outer split."""
     cv = pd.concat([
         cross_validate(SVC(kernel=kernel, **params), df, **params)
         for params in ParameterGrid(grid)
@@ -80,38 +87,56 @@ def sweep(df, kernel):
     return cv, summary, best
 
 
-def plot_sweep(cv, summary, kernel, figure_path, title):
-    fig, ax = plot_style.new_figure(height=2.4)
+def cv_intervals(cv, parameters):
+    """Calculate percentile bootstrap intervals across seed means."""
+    scores = ["train_f1", "val_f1"]
+    by_seed = cv.groupby([*parameters, "seed"])[scores].mean().unstack("seed")
+    n_seeds = by_seed[scores[0]].shape[1]
+    if n_seeds <= 5:
+        draws = np.array(list(product(range(n_seeds), repeat=n_seeds)))
+    else:
+        draws = np.random.default_rng(0).integers(n_seeds, size=(10_000, n_seeds))
+    limits = pd.DataFrame(index=by_seed.index)
+    for score in scores:
+        means = by_seed[score].to_numpy()[:, draws].mean(axis=2)
+        low, high = np.quantile(means, [0.025, 0.975], axis=1)
+        limits[f"{score}_ci_low"] = low
+        limits[f"{score}_ci_high"] = high
+    return limits
+
+
+def plot_sweep(summary, intervals, kernel, grid, figure_path, title):
+    c_values = grid["C"]
+    gammas = grid.get("gamma", [])
+    wide_map = len(gammas) > len(GAMMA_VALUES)
+    width = plot_style.FULL_WIDTH if wide_map else plot_style.COLUMN_WIDTH
+    fig, ax = plot_style.new_figure(width=width, height=3.5 if wide_map else 2.4)
     color = plot_style.MODEL_COLORS[MODEL_NAMES[kernel]]
     if kernel == "linear":
-        # Average within each seed before showing variability between seeds.
-        means_by_seed = cv.groupby(["seed", "C"], as_index=False)[
-            ["train_f1", "val_f1"]
-        ].mean()
-        spread = summarize(means_by_seed, by="C").reindex(C_VALUES)
+        curves = summary.reindex(c_values)
+        limits = intervals.reindex(c_values)
         for score, label, line_color, style in [
             ("train_f1", "Training", "#46627a", plot_style.TRAIN_STYLE),
             ("val_f1", "Validation", color, plot_style.VAL_STYLE),
         ]:
-            mean, sd = spread[(score, "mean")], spread[(score, "std")]
-            ax.plot(C_VALUES, mean, label=label, color=line_color, **style)
-            ax.fill_between(C_VALUES, (mean - sd).clip(0, 1), (mean + sd).clip(0, 1),
+            ax.plot(c_values, curves[(score, "mean")], label=label, color=line_color, **style)
+            ax.fill_between(c_values, limits[f"{score}_ci_low"], limits[f"{score}_ci_high"],
                             color=line_color, alpha=0.16, linewidth=0)
         ax.set(xscale="log", xlabel=r"Regularization parameter $C$", ylabel="Macro-F1")
         ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.24), ncols=2,
-                  frameon=False, title="Shading shows ±1 SD across seeds")
+                  frameon=False, title="Shading shows 95% bootstrap intervals")
     else:
         scores = summary[("val_f1", "mean")].unstack("gamma").reindex(
-            index=C_VALUES, columns=GAMMA_VALUES
+            index=c_values, columns=gammas
         )
         values = scores.to_numpy()
         heatmap = ax.imshow(values, aspect="auto", origin="lower", cmap="viridis",
                             vmin=0, vmax=1, interpolation="nearest")
         ax.grid(False)
-        ax.set_xticks(range(len(GAMMA_VALUES)), labels=GAMMA_VALUES)
-        ax.set_yticks(range(len(C_VALUES)), labels=C_VALUES)
+        ax.set_xticks(range(len(gammas)), labels=gammas)
+        ax.set_yticks(range(len(c_values)), labels=c_values)
         ax.set(xlabel=r"Kernel parameter $\gamma$", ylabel=r"Regularization parameter $C$")
-        ax.axvline(len(GAMMA_VALUES) - 1.5, color="white", linewidth=1)
+        ax.axvline(len(gammas) - 1.5, color="white", linewidth=1)
         for (row, col), score in np.ndenumerate(values):
             ax.text(col, row, f"{score:.3f}", ha="center", va="center", fontsize=7,
                     color="white" if score < 0.46 else "black")
@@ -120,7 +145,11 @@ def plot_sweep(cv, summary, kernel, figure_path, title):
                                edgecolor="white", linewidth=1.35))
         fig.colorbar(heatmap, ax=ax, label="Mean validation macro-F1", pad=0.04)
 
-    ax.set_title(f"{title} model selection")
+        peak = intervals.loc[(c_values[row], gammas[col])]
+        ax.set_title(f"{title} model selection\n"
+                     f"Peak 95% interval [{peak['val_f1_ci_low']:.3f}, {peak['val_f1_ci_high']:.3f}]")
+    if kernel == "linear":
+        ax.set_title(f"{title} model selection")
     plot_style.save(fig, f"{figure_path}/parameter_sweep")
     plt.close(fig)
 
@@ -220,11 +249,14 @@ def save_test_reports(predictions, output, figure_path, title):
     plt.close(fig)
     return pairs.loc[pairs["seed"] == "pooled"], pooled_matrix
 
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kernel", choices=["linear", "rbf", "both"], default="both")
     parser.add_argument("--csv", type=Path, help="Alternate cleaned CSV with the shared schema")
     parser.add_argument("--synthetic", action="store_true", help="Label and isolate fixture outputs")
+    parser.add_argument("--wide", action="store_true",
+                        help="Run the wider sensitivity grid on development folds only")
     args = parser.parse_args()
     if args.synthetic and args.csv is None:
         parser.error("--synthetic requires an explicit --csv fixture.")
@@ -239,12 +271,14 @@ def main():
         parser.error(str(error))
 
     run_name = "svm_synthetic" if args.synthetic else "svm"
-    results_dir = config.RESULTS_DIR / run_name
+    run_path = Path(run_name) / "wide_cv" if args.wide else Path(run_name)
+    results_dir = config.RESULTS_DIR / run_path
     results_dir.mkdir(parents=True, exist_ok=True)
     with path.open("rb") as source:
         dataset_hash = file_digest(source, "sha256").hexdigest()
     metadata = {
-        "synthetic": args.synthetic, "csv": str(path.resolve()), "sha256": dataset_hash,
+        "synthetic": args.synthetic, "development_only": args.wide,
+        "csv": str(path.resolve()), "sha256": dataset_hash,
         "genre_counts": df[config.LABEL].value_counts().to_dict(),
         "features": config.FEATURE_SETS["all_audio"],
         "seeds": config.SEEDS, "folds": config.N_FOLDS, "test_fraction": config.TEST_FRACTION,
@@ -253,25 +287,35 @@ def main():
                      ("numpy", "pandas", "scipy", "scikit-learn", "matplotlib")},
     }
     kernels = list(EXPERIMENTS) if args.kernel == "both" else [args.kernel]
+    grids = {kernel: parameter_grid(kernel, args.wide) for kernel in kernels}
     sweeps = {}
-    for kernel in kernels:
-        print(f"Running cross-validation for {MODEL_NAMES[kernel]} ({run_name})", flush=True)
-        sweeps[kernel] = sweep(df, kernel)
+    for kernel, grid in grids.items():
+        print(f"Running cross-validation for {MODEL_NAMES[kernel]} ({run_path})", flush=True)
+        sweeps[kernel] = sweep(df, kernel, grid)
 
     comparisons, matrices = [], {}
     for kernel, (cv, summary, best) in sweeps.items():
-        figure_path = Path(run_name) / EXPERIMENTS[kernel]
+        grid = grids[kernel]
+        figure_path = run_path / EXPERIMENTS[kernel]
         output = config.RESULTS_DIR / figure_path
         output.mkdir(parents=True, exist_ok=True)
         (config.FIGURES_DIR / figure_path).mkdir(parents=True, exist_ok=True)
-        (output / "run_info.json").write_text(json.dumps(metadata, indent=2) + "\n")
+        run_info = {**metadata, "kernel": kernel, "grid": grid}
+        (output / "run_info.json").write_text(json.dumps(run_info, indent=2) + "\n")
         title = ("Synthetic fixture\n" if args.synthetic else "") + MODEL_NAMES[kernel]
+        if args.wide:
+            title += " (wide grid)"
 
         cv.to_csv(output / "cv_folds.csv", index=False)
         flat_summary = summary.copy()
         flat_summary.columns = [f"{score}_{stat}" for score, stat in summary.columns]
-        flat_summary.to_csv(output / "cv_summary.csv")
-        plot_sweep(cv, summary, kernel, figure_path, title)
+        intervals = cv_intervals(cv, list(grid))
+        flat_summary.join(intervals).to_csv(output / "cv_summary.csv")
+        plot_sweep(summary, intervals, kernel, grid, figure_path, title)
+        if args.wide:
+            best.to_csv(output / "cv_winners_by_seed.csv", index=False)
+            print(f"Saved development CV results to {output}", flush=True)
+            continue
 
         test, predictions = evaluate_selected(df, kernel, best)
         test.to_csv(output / "test_by_seed.csv", index=False)
@@ -289,7 +333,7 @@ def main():
         comparisons.append(metrics)
         print(f"Saved {MODEL_NAMES[kernel]} outputs to {output}", flush=True)
 
-    if args.kernel == "both":
+    if args.kernel == "both" and not args.wide:
         pd.DataFrame(comparisons).to_csv(results_dir / "comparison.csv", index=False)
         plot_confusion_comparison(matrices, run_name, args.synthetic)
 
