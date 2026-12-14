@@ -47,6 +47,13 @@ def clean(raw: pd.DataFrame, genres=C.GENRES, drop_rereleases=True):
         df = df.loc[~key.loc[df.index].duplicated()]
         log.append(("drop repeated re-releases", len(df)))
 
+    if C.MAX_TRACKS_PER_ARTIST:
+        # Random (but fixed, seed 0) subset of each artist's tracks.
+        df = (df.sample(frac=1, random_state=0)
+                .groupby(C.GROUP).head(C.MAX_TRACKS_PER_ARTIST)
+                .sort_index())
+        log.append((f"cap at {C.MAX_TRACKS_PER_ARTIST} tracks per artist", len(df)))
+
     df["explicit"] = df["explicit"].astype(int)
     df["mode"] = df["mode"].astype(int)
     return df.reset_index(drop=True), log

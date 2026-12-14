@@ -1,0 +1,9 @@
+step,rows_remaining,rows_removed
+raw dataset,114000,0
+keep selected genres,5000,109000
+drop rows with missing artist/track,5000,0
+drop track_ids with conflicting genres,4158,842
+drop repeated track_ids,4080,78
+drop re-releases with conflicting genres,4073,7
+drop repeated re-releases,3171,902
+cap at 30 tracks per artist,2827,344

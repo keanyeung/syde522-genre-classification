@@ -11,6 +11,10 @@ FIGURES_DIR = ROOT / "figures"
 # replace "rock", "alt-rock" with "house", "edm".
 GENRES = ["classical", "hip-hop", "metal", "rock", "alt-rock"]
 
+# Cap tracks per artist so one artist can't dominate a genre or a split
+# (Mozart alone was 259 of 800 classical tracks, which skewed every test split).
+MAX_TRACKS_PER_ARTIST = 30
+
 # Every experiment repeats over these seeds (guide requires >= 5 trials).
 SEEDS = [0, 1, 2, 3, 4]
 N_FOLDS = 5          # cross-validation folds inside the training/validation portion
