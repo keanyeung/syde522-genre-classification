@@ -29,3 +29,22 @@ An alternate CSV can be passed with `--csv PATH`. Pass `--csv PATH --synthetic` 
 | Wider sensitivity figures | `figures/svm/wide_cv/` |
 
 Figures are also saved as PNGs. Synthetic runs write under `results/svm_synthetic/` and `figures/svm_synthetic/`.
+
+## Fixed artist holdout
+
+```sh
+.venv/bin/python -m experiments.svm_fixed_holdout
+```
+
+The seed-0 split reserves 566 tracks (176 primary artists) in a
+single test set shared by both kernels. The other 2,261 tracks
+are used for five repeats of five-fold artist-grouped cross-validation.
+The runner selects a setting per kernel by mean validation macro-F1
+on the wider grids and scores the refitted models once on the
+fixed test set. The original repeated-holdout runs remain available.
+
+The exact track assignment is in
+`results/svm/fixed_holdout/holdout_split.csv`. Use it for any
+additional models in the same benchmark. The test intervals resample
+artists in the fixed test set. This is a retrospective rerun on the
+same dataset used in the earlier experiments.

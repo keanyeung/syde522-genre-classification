@@ -146,10 +146,10 @@ def plot_sweep(summary, intervals, kernel, grid, figure_path, title):
         fig.colorbar(heatmap, ax=ax, label="Mean validation macro-F1", pad=0.04)
 
         peak = intervals.loc[(c_values[row], gammas[col])]
-        ax.set_title(f"{title} model selection\n"
+        ax.set_title(f"{title}\n"
                      f"Peak 95% interval [{peak['val_f1_ci_low']:.3f}, {peak['val_f1_ci_high']:.3f}]")
     if kernel == "linear":
-        ax.set_title(f"{title} model selection")
+        ax.set_title(title)
     plot_style.save(fig, f"{figure_path}/parameter_sweep")
     plt.close(fig)
 
@@ -199,7 +199,7 @@ def plot_confusion_comparison(matrices, run_name, synthetic):
     fig, axes = plt.subplots(1, 2, figsize=(plot_style.FULL_WIDTH, 3.1),
                              sharey=True, layout="constrained")
     for ax, (kernel, matrix) in zip(axes, matrices.items()):
-        image = draw_confusion(ax, matrix, MODEL_NAMES[kernel])
+        image = draw_confusion(ax, matrix, f"{MODEL_NAMES[kernel]} Test")
     axes[1].set_ylabel("")
     fig.suptitle("Synthetic fixture\nHeld-out test confusion" if synthetic
                  else "Held-out test confusion")
@@ -242,7 +242,7 @@ def save_test_reports(predictions, output, figure_path, title):
     pairs.to_csv(output / "rock_alt_rock.csv", index=False)
 
     fig, ax = plot_style.new_figure(height=2.8)
-    image = draw_confusion(ax, pooled_matrix, f"{title} held-out test")
+    image = draw_confusion(ax, pooled_matrix, f"{title} Test")
     fig.colorbar(image, ax=ax, label="Share of actual genre",
                  format=PercentFormatter(xmax=1, decimals=0), pad=0.03)
     plot_style.save(fig, f"{figure_path}/confusion_matrix")
@@ -303,15 +303,16 @@ def main():
         run_info = {**metadata, "kernel": kernel, "grid": grid}
         (output / "run_info.json").write_text(json.dumps(run_info, indent=2) + "\n")
         title = ("Synthetic fixture\n" if args.synthetic else "") + MODEL_NAMES[kernel]
+        sweep_title = f"{title} Model Selection"
         if args.wide:
-            title += " (wide grid)"
+            sweep_title += " (Wide Grid)"
 
         cv.to_csv(output / "cv_folds.csv", index=False)
         flat_summary = summary.copy()
         flat_summary.columns = [f"{score}_{stat}" for score, stat in summary.columns]
         intervals = cv_intervals(cv, list(grid))
         flat_summary.join(intervals).to_csv(output / "cv_summary.csv")
-        plot_sweep(summary, intervals, kernel, grid, figure_path, title)
+        plot_sweep(summary, intervals, kernel, grid, figure_path, sweep_title)
         if args.wide:
             best.to_csv(output / "cv_winners_by_seed.csv", index=False)
             print(f"Saved development CV results to {output}", flush=True)
