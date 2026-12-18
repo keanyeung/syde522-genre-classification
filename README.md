@@ -23,9 +23,12 @@ This writes `data/processed/tracks_clean.csv`, `results/genre_counts.csv` and
 ## Rules so our results are comparable
 
 - **Always load data with `load_clean()`** and never re-clean inside an experiment.
-- **Always use `cross_validate()` for sweeps.** It uses seeds 0-4 x 5 folds,
-  grouped by artist, and never touches the test set.
-- **Only Exp 1 calls `final_test()`**, once settings are chosen.
+- **One fixed test set for everything.** `data/processed/fixed_holdout_split.csv`
+  marks 566 tracks (176 artists) as test and 2,261 as development. Sweeps use
+  5 repeats x 5 artist-grouped folds of the development tracks only
+  (`experiments/common.py: fixed_protocol`, same as `svm_fixed_holdout.py`).
+- **One setting per model**, chosen by mean validation macro-F1 over all 25 folds,
+  refit on the development set, and scored once on the test set (Exp 1 only).
 - **Use `plot_style`** for every figure (same model colours, IEEE-sized fonts).
 - Genres, seeds and feature sets live in `src/config.py`. Change them there only.
 
@@ -34,14 +37,14 @@ This writes `data/processed/tracks_clean.csv`, `results/genre_counts.csv` and
 Run from the repo root, in this order (Exp 5 `--model auto` needs all four sweeps):
 
 ```bash
-python -m experiments.svm_sweep --kernel both     # Exp 3 + 4 (see experiments/SVM.md)
+python -m experiments.svm_fixed_holdout           # Exp 3 + 4 (see experiments/SVM.md)
 python -m experiments.perceptron_sweep            # Exp 2
 python -m experiments.knn_sweep                   # kNN sweep
 python -m experiments.feature_ablation            # Exp 5 (strongest model, validation only)
 python -m experiments.compare_models              # Exp 1 (the only script that uses the test set)
 ```
 
-Add `--quick` to any of them for a 2-seed, small-grid check that the script runs; it
+Add `--quick` to any of mine for a 2-repeat, small-grid check that the script runs; it
 writes to `results/<name>_quick/` (git-ignored) and its numbers are not results.
 Grids for every model live in `experiments/models.py`; shared selection, bootstrap
 intervals and confusion plots in `experiments/common.py`. Tests:

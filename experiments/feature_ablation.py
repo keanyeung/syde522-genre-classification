@@ -10,17 +10,18 @@ Feature sets (src/config.py):
   reduced            the nine continuous audio descriptors only
   audio_plus_artist  all_audio plus a one-hot primary-artist column
 
-Each set is run with two splits:
+Each set is run on the 2,261 fixed development tracks with two kinds of
+5 repeats x 5-fold cross-validation:
   grouped  no artist appears in both training and validation (the protocol used
            everywhere else). Validation artists are unseen, so the artist column
            cannot help; this is the honest estimate.
   random   tracks are split at random, so validation shares artists with training.
            If audio_plus_artist only helps here, the model is memorising artists.
 
-The model is re-tuned over its full grid for every (feature set, split) pair and
-the best setting is chosen per seed. Scores are validation scores only (Table II);
-the test set is never used. Selecting and reporting on the same validation folds is
-slightly optimistic, but equally so for every pair, so comparisons stay fair.
+The model is re-tuned over its full grid for every (feature set, split) pair, and
+one setting is chosen by mean validation macro-F1 over all 25 folds. Scores are
+validation scores only (Table II); the fixed test set is never used. Selecting and
+reporting on the same folds is slightly optimistic, but equally so for every pair.
 """
 import numpy as np
 import pandas as pd
@@ -30,8 +31,8 @@ from experiments.models import MODELS, QUICK_GRIDS
 from src import config, plot_style
 
 NAME = "exp5_features"
-FEATURE_SETS = {"all_audio": "All audio", "reduced": "Reduced audio",
-                "audio_plus_artist": "Audio + artist"}
+FEATURE_SETS = {"all_audio": "All track features", "reduced": "Reduced audio",
+                "audio_plus_artist": "All + artist"}
 SPLITS = {"grouped": True, "random": False}
 SPLIT_LABELS = {"grouped": "Artist-grouped split", "random": "Random split"}
 RANDOM_SPLIT_COLOR = "#999999"
@@ -51,20 +52,21 @@ def strongest_model():
 
 def run_condition(spec, df, grid, seeds, feature_set, split):
     params = sorted(grid)
-    cv = common.run_grid(spec, df, grid, seeds=seeds, feature_set=feature_set,
-                         group_by_artist=SPLITS[split])
-    winners = common.select_best_per_seed(cv, params)
-    selected = common.selected_scores(cv, winners, params)
-    tags = {"feature_set": feature_set, "split": split}
-    return cv.assign(**tags), selected.assign(**tags)
+    _, _, folds = common.fixed_protocol(df, seeds, grouped=SPLITS[split])
+    cv = common.run_grid(spec, df, folds, grid, feature_set=feature_set)
+    best = common.select_best(cv, params)
+    tags = {"feature_set": feature_set, "split": split,
+            "setting": common.describe_setting(best)}
+    return cv.assign(**tags), common.repeat_means(cv, best).assign(**tags)
 
 
 def summarize_conditions(selected):
     rows = []
-    for (feature_set, split), group in selected.groupby(["feature_set", "split"], sort=False):
-        rows.append({"feature_set": feature_set, "split": split,
-                     **common.describe_seeds(group, "val_acc"),
-                     **common.describe_seeds(group, "val_f1")})
+    for (feature_set, split, setting), group in selected.groupby(
+            ["feature_set", "split", "setting"], sort=False):
+        rows.append({"feature_set": feature_set, "split": split, "setting": setting,
+                     **common.describe_repeats(group, "val_acc"),
+                     **common.describe_repeats(group, "val_f1")})
     return pd.DataFrame(rows)
 
 
@@ -103,7 +105,7 @@ def run(df, model_key, grid, seeds, name=NAME):
     selected = pd.concat(selected, ignore_index=True)
     table = summarize_conditions(selected)
     pd.concat(folds, ignore_index=True).to_csv(results_dir / "cv_folds.csv", index=False)
-    selected.to_csv(results_dir / "selected_by_seed.csv", index=False)
+    selected.to_csv(results_dir / "winner_by_repeat.csv", index=False)
     table.to_csv(results_dir / "table2.csv", index=False)
     plot_ablation(table, spec.label, name)
     common.write_run_info(results_dir, df, seeds, model=spec.label, grid=grid,
@@ -125,9 +127,9 @@ def main():
             parser.error(str(error))
         print("Best sweep validation macro-F1:", {k: round(v, 4) for k, v in scores.items()})
     grid, seeds, name = common.run_settings(args, NAME, MODELS[model].grid, QUICK_GRIDS[model])
-    print(f"Feature ablation with {MODELS[model].label}: {len(seeds)} seeds", flush=True)
+    print(f"Feature ablation with {MODELS[model].label}: {len(seeds)} repeats", flush=True)
     table = run(df, model, grid, seeds, name)
-    print(table[["feature_set", "split", "val_f1_mean", "val_f1_ci_low",
+    print(table[["feature_set", "split", "setting", "val_f1_mean", "val_f1_ci_low",
                  "val_f1_ci_high"]].round(3).to_string(index=False))
     print(f"Saved results/{name}/ and figures/{name}/")
 

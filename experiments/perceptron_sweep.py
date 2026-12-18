@@ -1,11 +1,12 @@
 """Experiment 2: perceptron learning rate, L2 penalty and number of epochs.
 
 Run from the repository root:
-    .venv/bin/python -m experiments.perceptron_sweep           # full grid, 5 seeds
+    .venv/bin/python -m experiments.perceptron_sweep           # full grid, 5 repeats
     .venv/bin/python -m experiments.perceptron_sweep --quick   # end-to-end check only
 
-Grid: eta0 x alpha x epochs (see experiments/models.py), 5 seeds x 5 artist-grouped
-folds per setting. The test set is never used here.
+Grid: eta0 x alpha x epochs (see experiments/models.py). Fixed-holdout protocol
+(experiments/common.py): every setting runs 5 repeats x 5 artist-grouped folds of
+the 2,261 development tracks. The fixed test set is never used here.
 
 Expected finding: with no penalty (alpha = 0) the learning rate has no effect.
 The weights start at zero and every update is a multiple of eta0, so the weights
@@ -14,6 +15,7 @@ predictions are identical. With an L2 penalty eta0 and alpha interact.
 """
 import matplotlib
 import numpy as np
+import pandas as pd
 
 from experiments import common
 from experiments.models import MODELS, QUICK_GRIDS
@@ -75,15 +77,17 @@ def plot_epochs(rows, grid, best, name):
 def run(df, grid, seeds, name=NAME):
     params = sorted(grid)
     results_dir = common.prepare_dirs(name)
-    cv = common.run_grid(SPEC, df, grid, seeds=seeds)
+    dev, test, folds = common.fixed_protocol(df, seeds)
+    cv = common.run_grid(SPEC, df, folds, grid)
     summary = common.save_sweep(cv, params, results_dir)
-    winners = common.select_best_per_seed(cv, params)
-    winners.to_csv(results_dir / "cv_winners_by_seed.csv", index=False)
+    best = common.select_best(cv, params)
+    pd.DataFrame([best]).to_csv(results_dir / "cv_winner.csv", index=False)
     rows = summary.reset_index()
     plot_learning_rate(rows, grid, name)
-    plot_epochs(rows, grid, common.best_mean_setting(summary, params), name)
-    common.write_run_info(results_dir, df, seeds, model=SPEC.label, grid=grid)
-    return summary, winners
+    plot_epochs(rows, grid, best, name)
+    common.write_run_info(results_dir, df, seeds, model=SPEC.label, grid=grid,
+                          **common.protocol_info(df, dev, test))
+    return summary, best
 
 
 def main():
@@ -91,9 +95,10 @@ def main():
     args = parser.parse_args()
     df = common.load_checked(parser, args.csv)
     grid, seeds, name = common.run_settings(args, NAME, SPEC.grid, QUICK_GRIDS["perceptron"])
-    print(f"Perceptron sweep: {len(seeds)} seeds, grid {grid}", flush=True)
-    _, winners = run(df, grid, seeds, name)
-    print(winners.to_string(index=False))
+    print(f"Perceptron sweep: {len(seeds)} repeats, grid {grid}", flush=True)
+    summary, best = run(df, grid, seeds, name)
+    print("Best setting:", common.describe_setting(best),
+          f"(validation macro-F1 {summary['val_f1_mean'].max():.3f})")
     print(f"Saved results/{name}/ and figures/{name}/")
 
 

@@ -1,8 +1,9 @@
 """The four models compared in the paper, with the grid each one is tuned over.
 
 Exp 1 (compare_models) and Exp 5 (feature_ablation) read this registry, so a
-grid changed here changes it everywhere. The SVM grids are imported from
-Jarryd's svm_sweep.py so they always match Experiments 3 and 4.
+grid changed here changes it everywhere. The SVM grids are the wide grids from
+Jarryd's svm_sweep.py, the ones svm_fixed_holdout.py tunes over, so Exp 1's SVM
+rows reproduce his fixed-holdout results.
 """
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,7 +13,7 @@ from sklearn.linear_model import Perceptron
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.svm import SVC
 
-from experiments.svm_sweep import C_VALUES, GAMMA_VALUES
+from experiments.svm_sweep import WIDE_LINEAR_C, WIDE_RBF_C, WIDE_RBF_GAMMA
 
 # ---- Exp 2: perceptron ----
 PERCEPTRON_ETA = [0.001, 0.01, 0.1, 1.0]
@@ -71,11 +72,11 @@ MODELS = {
         {"eta0": PERCEPTRON_ETA, "alpha": PERCEPTRON_ALPHA, "max_iter": PERCEPTRON_EPOCHS},
         Path("perceptron/cv_summary.csv")),
     "linear_svm": ModelSpec(
-        "Linear SVM", make_linear_svm, {"C": C_VALUES},
-        Path("svm/exp3_linear/cv_summary.csv")),
+        "Linear SVM", make_linear_svm, {"C": WIDE_LINEAR_C},
+        Path("svm/fixed_holdout/linear/wide_cv_summary.csv")),
     "rbf_svm": ModelSpec(
-        "RBF SVM", make_rbf_svm, {"C": C_VALUES, "gamma": GAMMA_VALUES},
-        Path("svm/exp4_rbf/cv_summary.csv")),
+        "RBF SVM", make_rbf_svm, {"C": WIDE_RBF_C, "gamma": WIDE_RBF_GAMMA},
+        Path("svm/fixed_holdout/rbf/wide_cv_summary.csv")),
     "knn": ModelSpec(
         "kNN", make_knn, {"n_neighbors": KNN_K, "weights": KNN_WEIGHTS, "p": KNN_P},
         Path("knn/cv_summary.csv")),

@@ -1,11 +1,12 @@
 """kNN sweep: number of neighbours, vote weighting and distance metric.
 
 Run from the repository root:
-    .venv/bin/python -m experiments.knn_sweep           # full grid, 5 seeds
+    .venv/bin/python -m experiments.knn_sweep           # full grid, 5 repeats
     .venv/bin/python -m experiments.knn_sweep --quick   # end-to-end check only
 
-Grid: k x weights x p (see experiments/models.py), 5 seeds x 5 artist-grouped
-folds per setting. The test set is never used here. Features are standardised
+Grid: k x weights x p (see experiments/models.py). Fixed-holdout protocol
+(experiments/common.py): every setting runs 5 repeats x 5 artist-grouped folds of
+the 2,261 development tracks. The fixed test set is never used here. Features are standardised
 inside each training fold, so every feature contributes on the same scale.
 
 Note for the paper: with distance weighting every training point is its own
@@ -13,6 +14,8 @@ nearest neighbour, so training macro-F1 is about 1.0 (exactly 1.0 unless two
 training tracks share identical features but different genres). The figure
 therefore shows the uniform-vote training curve.
 """
+import pandas as pd
+
 from experiments import common
 from experiments.models import MODELS, QUICK_GRIDS
 from src import plot_style
@@ -53,13 +56,15 @@ def plot_neighbors(rows, grid, best, name):
 def run(df, grid, seeds, name=NAME):
     params = sorted(grid)
     results_dir = common.prepare_dirs(name)
-    cv = common.run_grid(SPEC, df, grid, seeds=seeds)
+    dev, test, folds = common.fixed_protocol(df, seeds)
+    cv = common.run_grid(SPEC, df, folds, grid)
     summary = common.save_sweep(cv, params, results_dir)
-    winners = common.select_best_per_seed(cv, params)
-    winners.to_csv(results_dir / "cv_winners_by_seed.csv", index=False)
-    plot_neighbors(summary.reset_index(), grid, common.best_mean_setting(summary, params), name)
-    common.write_run_info(results_dir, df, seeds, model=SPEC.label, grid=grid)
-    return summary, winners
+    best = common.select_best(cv, params)
+    pd.DataFrame([best]).to_csv(results_dir / "cv_winner.csv", index=False)
+    plot_neighbors(summary.reset_index(), grid, best, name)
+    common.write_run_info(results_dir, df, seeds, model=SPEC.label, grid=grid,
+                          **common.protocol_info(df, dev, test))
+    return summary, best
 
 
 def main():
@@ -67,9 +72,10 @@ def main():
     args = parser.parse_args()
     df = common.load_checked(parser, args.csv)
     grid, seeds, name = common.run_settings(args, NAME, SPEC.grid, QUICK_GRIDS["knn"])
-    print(f"kNN sweep: {len(seeds)} seeds, grid {grid}", flush=True)
-    _, winners = run(df, grid, seeds, name)
-    print(winners.to_string(index=False))
+    print(f"kNN sweep: {len(seeds)} repeats, grid {grid}", flush=True)
+    summary, best = run(df, grid, seeds, name)
+    print("Best setting:", common.describe_setting(best),
+          f"(validation macro-F1 {summary['val_f1_mean'].max():.3f})")
     print(f"Saved results/{name}/ and figures/{name}/")
 
 

@@ -35,6 +35,23 @@ def tracks():
     return make_tracks()
 
 
+@pytest.fixture(autouse=True)
+def fixed_split(tracks, tmp_path, monkeypatch):
+    """A fixed split file for the synthetic tracks (seed-0 artist-grouped holdout, as
+    for the real data), and grids run in-process so tests stay fast."""
+    from experiments import common
+    from src.data import split
+
+    test_ids = set(tracks.iloc[split(tracks, 0)["test"]]["track_id"])
+    path = tmp_path / "fixed_holdout_split.csv"
+    pd.DataFrame({"track_id": tracks["track_id"],
+                  "split": ["test" if t in test_ids else "development"
+                            for t in tracks["track_id"]]}).to_csv(path, index=False)
+    monkeypatch.setattr(common, "FIXED_SPLIT_CSV", path)
+    monkeypatch.setattr(common, "N_JOBS", 1)
+    return test_ids
+
+
 @pytest.fixture
 def output_dirs(tmp_path, monkeypatch):
     """Send every results/ and figures/ write to a temporary folder."""
