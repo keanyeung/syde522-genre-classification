@@ -26,6 +26,7 @@ NUMERIC = [
     "speechiness", "acousticness", "instrumentalness", "liveness",
     "valence", "tempo",
 ]
+AUDIO_DESCRIPTORS = [n for n in NUMERIC if n not in ("popularity", "duration_ms")]
 CATEGORICAL = ["key", "time_signature"]   # one-hot encoded
 BINARY = ["mode", "explicit"]             # already 0/1
 
@@ -37,6 +38,8 @@ FEATURE_SETS = {
     "all_audio": {"numeric": NUMERIC, "categorical": CATEGORICAL, "binary": BINARY},
     # Exp 5 (iii)
     "audio_plus_artist": {"numeric": NUMERIC, "categorical": CATEGORICAL + [GROUP], "binary": BINARY},
-    # Exp 5 (ii): fill in after ranking features (e.g. permutation importance)
-    # "reduced": {"numeric": [...], "categorical": [], "binary": []},
+    # Exp 5 (ii): only the nine continuous Spotify audio descriptors. Drops track
+    # metadata (popularity, duration, explicit) and key/mode/time signature.
+    # Chosen up front, not from results, so it does not peek at validation scores.
+    "reduced": {"numeric": AUDIO_DESCRIPTORS, "categorical": [], "binary": []},
 }

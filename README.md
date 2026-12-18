@@ -29,6 +29,24 @@ This writes `data/processed/tracks_clean.csv`, `results/genre_counts.csv` and
 - **Use `plot_style`** for every figure (same model colours, IEEE-sized fonts).
 - Genres, seeds and feature sets live in `src/config.py`. Change them there only.
 
+## Running the experiments
+
+Run from the repo root, in this order (Exp 5 `--model auto` needs all four sweeps):
+
+```bash
+python -m experiments.svm_sweep --kernel both     # Exp 3 + 4 (see experiments/SVM.md)
+python -m experiments.perceptron_sweep            # Exp 2
+python -m experiments.knn_sweep                   # kNN sweep
+python -m experiments.feature_ablation            # Exp 5 (strongest model, validation only)
+python -m experiments.compare_models              # Exp 1 (the only script that uses the test set)
+```
+
+Add `--quick` to any of them for a 2-seed, small-grid check that the script runs; it
+writes to `results/<name>_quick/` (git-ignored) and its numbers are not results.
+Grids for every model live in `experiments/models.py`; shared selection, bootstrap
+intervals and confusion plots in `experiments/common.py`. Tests:
+`pip install -r requirements-dev.txt && python -m pytest`.
+
 ## Layout
 
 ```

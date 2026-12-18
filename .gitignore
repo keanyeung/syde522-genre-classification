@@ -7,3 +7,10 @@ __pycache__/
 /results/svm_synthetic/
 /figures/svm/
 /figures/svm_synthetic/
+
+# --quick runs check that a script works; their numbers are not results
+/results/*_quick/
+/figures/*_quick/
+
+.pytest_cache/
+.coverage
